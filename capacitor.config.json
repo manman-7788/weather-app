@@ -3,7 +3,7 @@
     "appName": "东莞天气",
     "webDir": "public",
     "server": {
-        "url": "https://vercel.com/manman-7788/weather-app",
+        "url": "https://weather-app-sigma-eight-35.vercel.app",
         "androidScheme": "https",
         "cleartext": true
     },
