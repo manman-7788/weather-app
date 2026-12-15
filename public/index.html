@@ -193,12 +193,22 @@ body{background:var(--page-bg);color:var(--text);font-family:var(--sans);display
 .btmnav a svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .btmnav a.on{color:var(--neon2);font-weight:700}
 .btmnav a.on svg{background:var(--tab-active-bg);border-radius:10px;box-shadow:0 0 10px var(--neon-glow);width:28px;height:22px;padding:2px}
+
+.ring-stop-a{stop-color:#22E3FF}
+.ring-stop-b{stop-color:#1E9BE0}
+.ring-stop2-a{stop-color:#2BD4C0}
+.ring-stop2-b{stop-color:#16D9FF}
+[data-theme="dark"] .ring-stop-a{stop-color:#5AE4FF}
+[data-theme="dark"] .ring-stop-b{stop-color:#38BDF8}
+[data-theme="dark"] .ring-stop2-a{stop-color:#2BD4C0}
+[data-theme="dark"] .ring-stop2-b{stop-color:#5AE4FF}
+.radar-frame img{transform:scale(2.8);transform-origin:65% 70%;object-fit:cover}
 </style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute"><defs>
-  <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" style="stop-color:var(--ring-a)"/><stop offset="100%" style="stop-color:var(--ring-b)"/></linearGradient>
-  <linearGradient id="ringGrad2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" style="stop-color:var(--ring2-a)"/><stop offset="100%" style="stop-color:var(--ring2-b)"/></linearGradient>
+  <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" class="ring-stop-a"/><stop offset="100%" class="ring-stop-b"/></linearGradient>
+  <linearGradient id="ringGrad2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" class="ring-stop2-a"/><stop offset="100%" class="ring-stop2-b"/></linearGradient>
 </defs></svg>
 
 <div class="phone">
@@ -230,8 +240,14 @@ body{background:var(--page-bg);color:var(--text);font-family:var(--sans);display
           </div>
           <div class="ring-main">
             <svg viewBox="0 0 120 120">
+              <defs>
+                <linearGradient id="ringGradMain" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" class="ring-stop-a"/>
+                  <stop offset="100%" class="ring-stop-b"/>
+                </linearGradient>
+              </defs>
               <circle class="ring-track" cx="60" cy="60" r="46" fill="none" stroke-width="8"/>
-              <circle id="mainRing" cx="60" cy="60" r="46" fill="none" stroke="url(#ringGrad)" stroke-width="8" stroke-linecap="round" stroke-dasharray="289" stroke-dashoffset="120" transform="rotate(-90 60 60)"/>
+              <circle id="mainRing" cx="60" cy="60" r="46" fill="none" stroke="url(#ringGradMain)" stroke-width="8" stroke-linecap="round" stroke-dasharray="289" stroke-dashoffset="120" transform="rotate(-90 60 60)"/>
               <circle cx="60" cy="60" r="34" fill="none" stroke="var(--line2)" stroke-width="1" stroke-dasharray="2 4"/>
             </svg>
             <div class="ring-center"><div class="v mono" id="ringTemp">--°</div><div class="l" id="ringRange">24H --–--</div></div>
@@ -312,7 +328,7 @@ const store = {
   get(k,d){ try{ const v=localStorage.getItem('wp_'+k); return v===null?d:JSON.parse(v); }catch{ return d; } },
   set(k,v){ try{ localStorage.setItem('wp_'+k, JSON.stringify(v)); }catch{} }
 };
-const state = { city:store.get('city','dg'), theme:store.get('theme','dark'), page:store.get('page','now'), townType:'temp', fcSource:'om', radarTab:'south', year:new Date().getFullYear(), om:null, radarFrames:[], radarIdx:0, radarTimer:null, radarPlaying:false, timers:{} };
+const state = { city:store.get('city','dg'), theme:store.get('theme','dark'), page:store.get('page','now'), townType:'temp', fcSource:'om', radarTab:'south', year:new Date().getFullYear(), om:null, townsRaw:null, radarFrames:[], radarIdx:0, radarTimer:null, radarPlaying:false, timers:{} };
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 const pad = n => String(n).padStart(2,'0');
@@ -334,8 +350,7 @@ async function fetchJSON(url, timeout=8000){
   try{
     const res = await fetch(url, { signal: ctrl.signal });
     clearTimeout(tid);
-    const txt = await res.text();
-    return JSON.parse(txt);
+    return await res.json();
   }catch(e){ clearTimeout(tid); throw e; }
 }
 
@@ -353,6 +368,85 @@ async function loadOM(){
   $('#globalLed').classList.remove('err');
 }
 
+// ===== 东莞镇街真实数据 =====
+async function loadTowns(){
+  if(state.city !== 'dg'){ state.townsRaw = null; return; }
+  try{
+    const tRes = await fetchJSON('http://www.dg121.com/Jcw/Home/GetNewlyTime?t='+Date.now(), 6000);
+    if(!tRes?.Data) throw new Error('no time');
+    const dtime = encodeURIComponent(tRes.Data);
+    const url = 'http://www.dg121.com/Jcw/Home/GetWeathersByCondition?type=T&ddatetime='+dtime+'&t='+Date.now();
+    const res = await fetchJSON(url, 8000);
+    if(res?.IsSuccess && res.Data?.WeatherInfo?.length){
+      state.townsRaw = res.Data.WeatherInfo;
+    } else {
+      state.townsRaw = null;
+    }
+  }catch(e){
+    state.townsRaw = null;
+  }
+}
+
+// 从真实 WeatherInfo 聚合镇街
+function aggregateTownsReal(){
+  const raw = state.townsRaw;
+  if(!raw || !raw.length) return null;
+  const byTown = {};
+  raw.forEach(s=>{
+    const town = s.Town || '未知';
+    if(!byTown[town]) byTown[town] = { name:town, stations:[], maxTemp:-99, minTemp:99, maxRain1h:0, maxRain24h:0, maxWind:0, maxGust:0 };
+    const agg = byTown[town];
+    agg.stations.push(s);
+    if(s.T != null && s.T < 9999){ agg.maxTemp = Math.max(agg.maxTemp, s.T); agg.minTemp = Math.min(agg.minTemp, s.T); }
+    if(s.R01h != null) agg.maxRain1h = Math.max(agg.maxRain1h, s.R01h);
+    if(s.R24h != null) agg.maxRain24h = Math.max(agg.maxRain24h, s.R24h);
+    if(s.Wd2df != null) agg.maxWind = Math.max(agg.maxWind, s.Wd2df);
+    if(s.Wd3sdMaxdf != null) agg.maxGust = Math.max(agg.maxGust, s.Wd3sdMaxdf);
+  });
+  return Object.values(byTown).map(t=>({
+    name: t.name,
+    temp: t.maxTemp > -90 ? +t.maxTemp.toFixed(1) : null,
+    maxTemp: t.maxTemp > -90 ? +t.maxTemp.toFixed(1) : null,
+    minTemp: t.minTemp < 99 ? +t.minTemp.toFixed(1) : null,
+    rain1h: t.maxRain1h,
+    rain24h: t.maxRain24h,
+    wind: t.maxWind,
+    gust: t.maxGust,
+    stnCount: t.stations.length,
+    stations: t.stations.map(s=>({
+      name: s.StationName,
+      temp: s.T != null && s.T < 9999 ? s.T : null,
+      rain1h: s.R01h ?? 0,
+      rain24h: s.R24h ?? 0,
+      wind: s.Wd2df ?? 0,
+      gust: s.Wd3sdMaxdf ?? 0
+    }))
+  }));
+}
+
+// 回退：本地插值
+const DG_TOWNS=['莞城','南城','东城','万江','虎门','长安','厚街','塘厦','清溪','樟木头','常平','大朗','寮步','凤岗','谢岗','桥头','横沥','东坑','企石','石排','茶山','石碣','高埗','麻涌','中堂','望牛墩','道滘','洪梅','沙田','大岭山','黄江','松山湖','石龙'];
+const JY_COUNTIES=['榕城区','揭东区','揭西县','惠来县','普宁市'];
+function rand(seed){ const x=Math.sin(seed)*10000; return x-Math.floor(x); }
+function buildTownsFallback(){
+  const city=CITIES[state.city], names=city.key==='dg'?DG_TOWNS:JY_COUNTIES;
+  const baseT=state.om?.current?.temperature_2m??26, baseW=state.om?.current?.wind_speed_10m??8, baseR=state.om?.current?.precipitation??0;
+  const seed=Math.floor(Date.now()/600000);
+  return names.map((name,i)=>{
+    const r1=rand(i*3.1+seed), r2=rand(i*7.7+seed), r3=rand(i*11.3+seed);
+    const temp=+(baseT+(r1-.5)*2.6).toFixed(1);
+    const rain1h=Math.max(0,+(baseR*(.4+r2*1.5)+(r2>.78?r2*3.2:0)).toFixed(1));
+    const rain24h=+(rain1h*(3+r3*6)).toFixed(1);
+    const wind=+(baseW*(.55+r3*.8)).toFixed(1), gust=+(wind*(1.35+r1*.35)).toFixed(1);
+    const stnCount=city.key==='dg'?(1+Math.floor(r2*8)):(12+Math.floor(r2*22));
+    const stations=Array.from({length:Math.min(stnCount,4)}).map((_,j)=>{
+      const rr=rand(i*19+j*5.3+seed);
+      return { name:`${name}${j===0?'本站':['东','西','南','北'][j%4]+'站'}`, temp:+(temp+(rr-.5)*1.6).toFixed(1), rain1h:Math.max(0,+(rain1h*(.4+rr)).toFixed(1)), rain24h:Math.max(0,+(rain24h*(.4+rr)).toFixed(1)), wind:+(wind*(.6+rr*.8)).toFixed(1), gust:+(gust*(.6+rr*.8)).toFixed(1) };
+    });
+    return { name, temp, maxTemp:+(temp+.8).toFixed(1), minTemp:+(temp-1.2).toFixed(1), rain1h, rain24h, wind, gust, stnCount, stations };
+  });
+}
+
 function renderNow(){
   const d = state.om; if(!d?.current) return;
   const cur = d.current;
@@ -365,17 +459,22 @@ function renderNow(){
   $('#mainRing').setAttribute('stroke-dashoffset', String(289*(1-Math.max(.08,Math.min(.95,(cur.temperature_2m-15)/23)))));
   $('#obsUpdate').textContent = `${CITIES[state.city].name} · ${new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})} 更新`;
   $('#heroChips').innerHTML = `<span class="chip">体感<b>${cur.apparent_temperature}°</b></span><span class="chip">风<b>${cur.wind_speed_10m}m/s</b></span><span class="chip">雨<b>${cur.precipitation}mm</b></span><span class="chip">湿度<b>${cur.relative_humidity_2m}%</b></span><span class="chip">气压<b>${Math.round(cur.surface_pressure??cur.pressure_msl??0)}hPa</b></span>`;
-  $('#multiSrc').innerHTML = `<span>数据源：<b>Open-Meteo</b></span><span>雷达：<b>NMC</b></span><span>台风：<b>CMA</b></span>`;
+  $('#multiSrc').innerHTML = `<span>数据源：<b>Open-Meteo</b></span><span>镇街：<b>dg121监测平台</b></span><span>雷达：<b>NMC</b></span><span>台风：<b>CMA</b></span>`;
 
-  const ringHtml = (label,unit,valTxt,pct,grad)=>{
+  let ringUid = 0;
+  const ringHtml = (label,unit,valTxt,pct,isGrad2)=>{
     const C=150.8, off=C*(1-Math.max(.04,Math.min(.96,pct)));
-    return `<div class="ring-mini"><div class="wrap"><svg viewBox="0 0 60 60"><circle class="ring-track" cx="30" cy="30" r="24" fill="none" stroke-width="5"/><circle cx="30" cy="30" r="24" fill="none" stroke="url(#${grad})" stroke-width="5" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 30 30)"/></svg><div class="c">${valTxt}</div></div><div class="l">${label}</div><div class="u">${unit}</div></div>`;
+    const gid = 'ringG' + (++ringUid);
+    const sa = isGrad2 ? 'ring-stop2-a' : 'ring-stop-a';
+    const sb = isGrad2 ? 'ring-stop2-b' : 'ring-stop-b';
+    return `<div class="ring-mini"><div class="wrap"><svg viewBox="0 0 60 60"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" class="${sa}"/><stop offset="100%" class="${sb}"/></linearGradient></defs><circle class="ring-track" cx="30" cy="30" r="24" fill="none" stroke-width="5"/><circle cx="30" cy="30" r="24" fill="none" stroke="url(#${gid})" stroke-width="5" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 30 30)"/></svg><div class="c">${valTxt}</div></div><div class="l">${label}</div><div class="u">${unit}</div></div>`;
   };
+  ringUid = 0;
   $('#rings4').innerHTML =
-    ringHtml('HUMID','湿度', cur.relative_humidity_2m+'%', cur.relative_humidity_2m/100, 'ringGrad2')+
-    ringHtml('WIND','m/s', cur.wind_speed_10m.toFixed(1), cur.wind_speed_10m/15, 'ringGrad')+
-    ringHtml('PRESS','hPa', Math.round(cur.surface_pressure??cur.pressure_msl??0), ((cur.surface_pressure??cur.pressure_msl??1000)-980)/50, 'ringGrad2')+
-    ringHtml('RAIN','mm', Number(cur.precipitation||0).toFixed(1), (cur.precipitation||0)/20, 'ringGrad');
+    ringHtml('HUMID','湿度', cur.relative_humidity_2m+'%', cur.relative_humidity_2m/100, true)+
+    ringHtml('WIND','m/s', cur.wind_speed_10m.toFixed(1), cur.wind_speed_10m/15, false)+
+    ringHtml('PRESS','hPa', Math.round(cur.surface_pressure??cur.pressure_msl??0), ((cur.surface_pressure??cur.pressure_msl??1000)-980)/50, true)+
+    ringHtml('RAIN','mm', Number(cur.precipitation||0).toFixed(1), (cur.precipitation||0)/20, false);
 
   const rain1h = d.hourly?.precipitation?.slice(-1)[0] ?? 0;
   const rainDay = d.daily?.precipitation_sum?.[0] ?? 0;
@@ -391,7 +490,7 @@ function renderNow(){
   if(sr&&ss){
     const srD=new Date(sr), ssD=new Date(ss), now=new Date(), total=ssD-srD, p=Math.max(0,Math.min(1,(now-srD)/(total||1)));
     const x=20+p*260, y=52-Math.sin(Math.PI*p)*40;
-    $('#sunArc').innerHTML = `<path d="M20 52 A130 130 0 0 1 280 52" fill="none" stroke="var(--line2)" stroke-width="2" stroke-dasharray="4 4"/><path d="M20 52 A130 130 0 0 1 280 52" fill="none" stroke="url(#ringGrad)" stroke-width="2" stroke-dasharray="${260*p} 400"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6" fill="var(--chart3)" stroke="#fff" stroke-width="1.5"/>`;
+    $('#sunArc').innerHTML = `<defs><linearGradient id="sunGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" class="ring-stop-a"/><stop offset="100%" class="ring-stop-b"/></linearGradient></defs><path d="M20 52 A130 130 0 0 1 280 52" fill="none" stroke="var(--line2)" stroke-width="2" stroke-dasharray="4 4"/><path d="M20 52 A130 130 0 0 1 280 52" fill="none" stroke="url(#sunGrad)" stroke-width="2" stroke-dasharray="${260*p} 400"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6" fill="var(--chart3)" stroke="#fff" stroke-width="1.5"/>`;
     const fmt=dd=>`${pad(dd.getHours())}:${pad(dd.getMinutes())}`;
     $('#sunriseTxt').textContent=`日出 ${fmt(srD)}`; $('#sunsetTxt').textContent=`日落 ${fmt(ssD)}`; $('#daylenTxt').textContent=`白昼 ${(total/3600000).toFixed(1)}h`;
   }
@@ -417,45 +516,31 @@ function render24H(){
   $('#h24Svg').innerHTML = `<line x1="20" y1="30" x2="620" y2="30" stroke="var(--grid-line)"/><line x1="20" y1="65" x2="620" y2="65" stroke="var(--grid-line)"/><line x1="20" y1="100" x2="620" y2="100" stroke="var(--grid-line)"/>${bars}<path d="${path}" fill="none" stroke="var(--chart1)" stroke-width="2.2" stroke-linecap="round"/>${dots}${labels}`;
 }
 
-const DG_TOWNS=['莞城','南城','东城','万江','虎门','长安','厚街','塘厦','清溪','樟木头','常平','大朗','寮步','凤岗','谢岗','桥头','横沥','东坑','企石','石排','茶山','石碣','高埗','麻涌','中堂','望牛墩','道滘','洪梅','沙田','大岭山','黄江','松山湖','石龙'];
-const JY_COUNTIES=['榕城区','揭东区','揭西县','惠来县','普宁市'];
-function rand(seed){ const x=Math.sin(seed)*10000; return x-Math.floor(x); }
-function buildTowns(){
-  const city=CITIES[state.city], names=city.key==='dg'?DG_TOWNS:JY_COUNTIES;
-  const baseT=state.om?.current?.temperature_2m??26, baseW=state.om?.current?.wind_speed_10m??8, baseR=state.om?.current?.precipitation??0;
-  const seed=Math.floor(Date.now()/600000);
-  return names.map((name,i)=>{
-    const r1=rand(i*3.1+seed), r2=rand(i*7.7+seed), r3=rand(i*11.3+seed);
-    const temp=+(baseT+(r1-.5)*2.6).toFixed(1);
-    const rain1h=Math.max(0,+(baseR*(.4+r2*1.5)+(r2>.78?r2*3.2:0)).toFixed(1));
-    const rain24h=+(rain1h*(3+r3*6)).toFixed(1);
-    const wind=+(baseW*(.55+r3*.8)).toFixed(1), gust=+(wind*(1.35+r1*.35)).toFixed(1);
-    const stnCount=city.key==='dg'?(1+Math.floor(r2*8)):(12+Math.floor(r2*22));
-    const stations=Array.from({length:Math.min(stnCount,4)}).map((_,j)=>{
-      const rr=rand(i*19+j*5.3+seed);
-      return { name:`${name}${j===0?'本站':['东','西','南','北'][j%4]+'站'}`, temp:+(temp+(rr-.5)*1.6).toFixed(1), rain1h:Math.max(0,+(rain1h*(.4+rr)).toFixed(1)), rain24h:Math.max(0,+(rain24h*(.4+rr)).toFixed(1)), wind:+(wind*(.6+rr*.8)).toFixed(1), gust:+(gust*(.6+rr*.8)).toFixed(1) };
-    });
-    return { name, temp, maxTemp:+(temp+.8).toFixed(1), minTemp:+(temp-1.2).toFixed(1), rain1h, rain24h, wind, gust, stnCount, stations };
-  });
-}
 function renderTowns(){
-  const list=buildTowns(), type=state.townType;
+  let list = state.city==='dg' ? aggregateTownsReal() : null;
+  let sourceLabel = list ? 'dg121监测平台 · 真实数据' : '本地插值回退';
+  if(!list){ list = buildTownsFallback(); }
+  const type = state.townType;
   $$('#townSeg button').forEach(b=>b.classList.toggle('on', b.dataset.t===type));
   $('#townTitle').textContent = state.city==='dg'?'全市镇街监测':'全市县区监测';
+
   if(type==='temp'){
-    const sorted=[...list].sort((a,b)=>b.temp-a.temp), max=sorted[0], min=sorted[sorted.length-1], avg=(list.reduce((s,x)=>s+x.temp,0)/list.length).toFixed(1);
-    $('#townStats').innerHTML = `<div class="stat"><div class="k">全市最高</div><div class="v">${max.name} ${max.temp}°</div></div><div class="stat"><div class="k">全市最低</div><div class="v">${min.name} ${min.temp}°</div></div><div class="stat"><div class="k">平均</div><div class="v">${avg}°</div></div>`;
-    $('#townGrid').innerHTML = sorted.map(t=>`<div class="town"><div class="tn"><span>${t.name}</span><span class="sn">${t.stnCount}站</span></div><div class="tv">${t.temp}°</div><div class="tm">${t.minTemp}–${t.maxTemp}°</div><div class="detail">${t.stations.map(s=>`${s.name} ${s.temp}°`).join('<br>')}</div></div>`).join('');
+    const valid = list.filter(x=>x.temp != null);
+    const sorted = valid.length ? [...valid].sort((a,b)=>b.temp-a.temp) : list;
+    const max = sorted[0], min = sorted[sorted.length-1];
+    const avg = valid.length ? (valid.reduce((s,x)=>s+x.temp,0)/valid.length).toFixed(1) : '--';
+    $('#townStats').innerHTML = `<div class="stat"><div class="k">全市最高</div><div class="v">${max?.name} ${max?.temp??'--'}°</div></div><div class="stat"><div class="k">全市最低</div><div class="v">${min?.name} ${min?.temp??'--'}°</div></div><div class="stat"><div class="k">平均</div><div class="v">${avg}°</div></div>`;
+    $('#townGrid').innerHTML = sorted.map(t=>`<div class="town"><div class="tn"><span>${t.name}</span><span class="sn">${t.stnCount}站</span></div><div class="tv">${t.temp??'--'}°</div><div class="tm">${t.minTemp??'--'}–${t.maxTemp??'--'}°</div><div class="detail">${(t.stations||[]).map(s=>`${s.name} ${s.temp??'--'}°`).join('<br>')}</div></div>`).join('');
   } else if(type==='rain'){
     const sorted=[...list].sort((a,b)=>b.rain1h-a.rain1h), max=sorted[0], wet=list.filter(x=>x.rain1h>0).length;
-    $('#townStats').innerHTML = `<div class="stat"><div class="k">最大雨量站</div><div class="v">${max.name} ${max.rain1h}mm</div></div><div class="stat"><div class="k">有雨站数</div><div class="v">${wet}/${list.length}</div></div><div class="stat"><div class="k">口径</div><div class="v">近1h</div></div>`;
-    $('#townGrid').innerHTML = sorted.map(t=>`<div class="town"><div class="tn"><span>${t.name}</span><span class="sn">${t.stnCount}站</span></div><div class="tv">${t.rain1h}mm</div><div class="tm">24h ${t.rain24h}mm</div><div class="detail">${t.stations.map(s=>`${s.name} ${s.rain1h}mm`).join('<br>')}</div></div>`).join('');
+    $('#townStats').innerHTML = `<div class="stat"><div class="k">最大雨量站</div><div class="v">${max?.name} ${max?.rain1h??'--'}mm</div></div><div class="stat"><div class="k">有雨站数</div><div class="v">${wet}/${list.length}</div></div><div class="stat"><div class="k">口径</div><div class="v">近1h</div></div>`;
+    $('#townGrid').innerHTML = sorted.map(t=>`<div class="town"><div class="tn"><span>${t.name}</span><span class="sn">${t.stnCount}站</span></div><div class="tv">${t.rain1h}mm</div><div class="tm">24h ${t.rain24h}mm</div><div class="detail">${(t.stations||[]).map(s=>`${s.name} ${s.rain1h}mm`).join('<br>')}</div></div>`).join('');
   } else {
     const sorted=[...list].sort((a,b)=>b.gust-a.gust), max=sorted[0], g6=list.filter(x=>x.gust>=10.8).length;
-    $('#townStats').innerHTML = `<div class="stat"><div class="k">最大阵风</div><div class="v">${max.name} ${max.gust}m/s</div></div><div class="stat"><div class="k">≥6级</div><div class="v">${g6} 站</div></div><div class="stat"><div class="k">口径</div><div class="v">当日极大</div></div>`;
-    $('#townGrid').innerHTML = sorted.map(t=>`<div class="town"><div class="tn"><span>${t.name}</span><span class="sn">${t.stnCount}站</span></div><div class="tv">${t.gust}m/s</div><div class="tm">均风 ${t.wind}m/s</div><div class="detail">${t.stations.map(s=>`${s.name} ${s.gust}m/s`).join('<br>')}</div></div>`).join('');
+    $('#townStats').innerHTML = `<div class="stat"><div class="k">最大阵风</div><div class="v">${max?.name} ${max?.gust??'--'}m/s</div></div><div class="stat"><div class="k">≥6级</div><div class="v">${g6} 站</div></div><div class="stat"><div class="k">口径</div><div class="v">当日极大</div></div>`;
+    $('#townGrid').innerHTML = sorted.map(t=>`<div class="town"><div class="tn"><span>${t.name}</span><span class="sn">${t.stnCount}站</span></div><div class="tv">${t.gust}m/s</div><div class="tm">均风 ${t.wind}m/s</div><div class="detail">${(t.stations||[]).map(s=>`${s.name} ${s.gust}m/s`).join('<br>')}</div></div>`).join('');
   }
-  $('#townSource').textContent = `本地计算/模式插值 · ${new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})} 时次`;
+  $('#townSource').textContent = `${sourceLabel} · ${new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})} 时次`;
   $$('#townGrid .town').forEach(el=>el.addEventListener('click',()=>el.classList.toggle('open')));
 }
 
@@ -592,7 +677,7 @@ async function renderYear(){
 
 async function loadAll(){
   try{
-    await loadOM();
+    await Promise.all([ loadOM(), loadTowns() ]);
     renderNow(); render24H(); renderTowns(); renderRadar(); renderForecast(); renderTyphoon(); renderArchive(); renderYear();
   }catch(e){
     $('#liveTxt').textContent='离线·使用本地';
