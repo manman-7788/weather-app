@@ -1,0 +1,18 @@
+{
+    "appId": "com.personal.dgweather",
+    "appName": "东莞天气",
+    "webDir": "public",
+    "server": {
+        "url": "https://REPLACE-WITH-YOUR-VERCEL-DOMAIN.vercel.app",
+        "androidScheme": "https",
+        "cleartext": true
+    },
+    "android": {
+        "allowMixedContent": true
+    },
+    "plugins": {
+        "CapacitorHttp": {
+            "enabled": true
+        }
+    }
+}
