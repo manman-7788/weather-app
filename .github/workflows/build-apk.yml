@@ -20,7 +20,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '21'
 
       - name: Install deps
         run: npm install
@@ -36,11 +36,40 @@ jobs:
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application android:usesCleartextTraffic="true"|' $M
 
-      - name: Build APK
+      - name: Force Kotlin stdlib version
+        run: |
+          cat >> android/build.gradle << 'EOF'
+
+          allprojects {
+              configurations.all {
+                  resolutionStrategy {
+                      eachDependency { details ->
+                          if (details.requested.group == 'org.jetbrains.kotlin' &&
+                              details.requested.name.startsWith('kotlin-stdlib')) {
+                              details.useVersion '1.9.24'
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Make gradlew executable
+        run: chmod +x android/gradlew
+
+      - name: Clean Gradle
         run: |
           cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew clean
+
+      - name: Build APK
+        env:
+          GRADLE_OPTS: >-
+            -Dorg.gradle.internal.repository.max.tentatives=6
+            -Dorg.gradle.internal.repository.initial.backoff=5000
+        run: |
+          cd android
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
